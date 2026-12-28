@@ -45,7 +45,7 @@ network events, otherwise it is written to the audit log and broadcast
 | T8 | Mislabeled MCP annotation widens access | Annotations never widen | None by design: no annotation-to-policy path exists; policy loads from human YAML via `profiles.LoadFile` (`cmd/aks/main.go:56`; schema in `internal/profiles/profile.go:61-96`). No annotation compiler in tree (P1 FR-24, `plan.md:157-159` Will-NOT). |
 | T9 | Bypass via `memfd_create` + `fexecve`, shebang, symlink, hardlink, bind mount | LSM sees the resolved file | PARTIAL. `bpf_d_path` sees the resolved path, so shebang / symlink / `execveat` are covered by the bypass suite (`test/e2e/bypass_test.go:35-97`). **Hardlink and `memfd_create`+`fexecve` are invisible to exact-path maps and deliberately omitted** (`test/e2e/bypass_target/main.go:12-14`; `test/e2e/bypass_test.go:35-37`) pending the `(dev,ino)` redesign (spec FR-2; kernel keys are exact path strings, `bpf/lsm.c:25-32`). |
 | T10 | `io_uring` ops skip syscall filters | LSM hooks sit on kernel objects | Hooks are LSM (not tracepoints) for enforcement, but the `io_uring` vector is an explicit VM follow-up, omitted from the suite (`test/e2e/bypass_target/main.go:12-14`). Unix-socket connects are allowed by design for non-IP families (`bpf/lsm.c:244-246`; `test/e2e/bypass_target/main.go:12-14`; `SECURITY.md:39-41`). |
-| T11 | Daemon crash opens the gate | Pinned links and maps | **MAPS pinned, LINKS unpinned — fail-OPEN on kill.** Maps pin by name under `/sys/fs/bpf/aks` (`internal/loader/loader_linux.go:81-111`); `Detach`/`Close` close every link while keeping pins (`internal/loader/loader_linux.go:671-723`); `kill -9` therefore detaches enforcement (`docs/rollback.md:17-21`). `checklist.md:30-33` expects only the pins-half of `TestKill9Survival` to pass; the EPERM-half needs link pinning (future). Plain `aks stop` is a no-op reporting the invariant; `--release` unpins maps (`cmd/aks/main.go:131-144`; `internal/loader/loader_linux.go:725-732`). |
+| T11 | Daemon crash opens the gate | Pinned links and maps | **MAPS and LINKS pinned — fail-closed on kill.** Maps pin by name under `/sys/fs/bpf/aks` (`internal/loader/loader_linux.go:81-111`); `Detach`/`Close` close every link while keeping pins (`internal/loader/loader_linux.go:671-723`); `kill -9` therefore leaves enforcement attached (`docs/rollback.md`); `TestKill9Survival` asserts EPERM (fail-closed) after kill -9. Teardown is `aks stop --release`. Plain `aks stop` is a no-op reporting the invariant; `--release` unpins maps (`cmd/aks/main.go:131-144`; `internal/loader/loader_linux.go:725-732`). |
 | T12 | Event log leaks secrets | Log path/ip only, never env or content; log mode 0600 | Event wire format carries timestamps, pids, comm, path / ip / port, profile/epoch only (`internal/loader/loader_linux.go:787-826`; example output `README.md:91-96`). No env or file content is logged. Paths can still be sensitive — the 0600 residual from spec stands; the daemon writes to stdout/file with no mode enforcement observed (`cmd/aks/main.go:50-104`). |
 | T13 | Malicious dependency | `cargo-deny`, `cargo-audit`, lockfile, minimal deps | Spec names Rust controls; THIS tree is Go — supply-chain scope is `go.mod` + workflows (`SECURITY.md:31`). Transitive risk remains (spec residual). |
 | T14 | Policy tampering on disk | Policy file owned by root, mode 0640 | Policy is a YAML path argument (`cmd/aks/main.go:51-59`); no signing in tree (P2 per spec). Root compromise out of scope (spec residual). |
@@ -55,9 +55,10 @@ network events, otherwise it is written to the audit log and broadcast
 Per `SECURITY.md:39-41`, the deliberately documented gaps, with primary
 evidence:
 
-1. **Unpinned links after `kill -9`** — `internal/loader/loader_linux.go:676-689`
-   closes links on `Detach`; `docs/rollback.md:17-21` states fail-OPEN
-   until pinning lands; `checklist.md:30-33` gates only the pins-half.
+1. **Pinned links after `kill -9`** — links pin under `/sys/fs/bpf/aks/links`
+   at attach (`internal/loader/loader_linux.go` `pinLink`); closing FDs on
+   `Detach` does not detach them; teardown is `aks stop --release`
+   (`docs/rollback.md`).
 2. **Hardlink / `memfd_create`+`fexecve` invisibility to exact-path maps** —
    `test/e2e/bypass_target/main.go:12-14`,
    `test/e2e/bypass_test.go:35-37`, `SECURITY.md:39-41`; kernel keys are

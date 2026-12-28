@@ -6,7 +6,7 @@
 - For BPF builds: `clang`, `llvm`, `bpftool` (v7.4+), `linux-headers`, BTF at
   `/sys/kernel/btf/vmlinux` (Linux only)
 - For enforcement tests: Linux 5.7+ with `CONFIG_BPF_LSM=y`, boot param
-  `lsm=bpf`, root, `bpffs` mounted at `/sys/fs/bpf`
+  `bpf` appended to the existing `lsm=` boot list, root, `bpffs` mounted at `/sys/fs/bpf`
 
 ## Build, test, lint
 

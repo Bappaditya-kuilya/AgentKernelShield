@@ -63,7 +63,8 @@ ERROR: BPF LSM is not active.
   Current LSM stack: ${LSM_ACTIVE:-unknown}
 
   Fix:
-    1. Add 'lsm=bpf' to GRUB_CMDLINE_LINUX in /etc/default/grub
+    1. Append bpf to your existing lsm= list in GRUB_CMDLINE_LINUX in
+       /etc/default/grub (keep the other modules; lsm=bpf alone disables them)
     2. Run: sudo update-grub && sudo reboot
     3. Verify: cat /sys/kernel/security/lsm
 

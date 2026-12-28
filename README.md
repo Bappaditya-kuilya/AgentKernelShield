@@ -58,7 +58,7 @@ Audit log / SIEM
 ## Requirements
 
 - Linux kernel 5.7+ with `CONFIG_BPF_LSM=y`
-- Boot param: `lsm=bpf` (add to `GRUB_CMDLINE_LINUX` in `/etc/default/grub`)
+- Boot param: append `bpf` to your existing `lsm=` list in `GRUB_CMDLINE_LINUX` (`/etc/default/grub`), e.g. `lsm=landlock,lockdown,yama,apparmor,bpf`. Never replace the list with `lsm=bpf` alone — that disables the other LSMs
 - `clang`, `llvm`, `bpftool`, `linux-headers`
 - Root privileges to load eBPF programs
 - Go 1.24+
@@ -85,7 +85,7 @@ aks profile list
 aks policy check ./profiles/ollama.yaml
 
 # Stop: plain `stop` keeps pins (fail-closed, enforcement continues); `--release` unpins maps.
-# Killing `aks watch` detaches links instead — fail-OPEN until link pinning lands. See docs/rollback.md.
+# Killing `aks watch` leaves pinned links attached (fail-closed). Teardown: `aks stop --release`. See docs/rollback.md.
 sudo aks stop [--release]
 ```
 

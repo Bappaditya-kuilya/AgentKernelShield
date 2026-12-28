@@ -74,7 +74,7 @@ func runWatch(cmd *cobra.Command, _ []string) error {
 	if watchFlags.uiEnabled {
 		uiServer = ui.New(p.Name, version)
 		go func() {
-			addr := fmt.Sprintf(":%d", watchFlags.uiPort)
+			addr := fmt.Sprintf("127.0.0.1:%d", watchFlags.uiPort)
 			fmt.Fprintf(cmd.OutOrStdout(), "aks: UI available at http://localhost%s\n", addr)
 			if err := http.ListenAndServe(addr, uiServer.Handler()); err != nil {
 				fmt.Fprintf(cmd.ErrOrStderr(), "aks: UI server error: %v\n", err)
@@ -113,8 +113,8 @@ var stopCmd = &cobra.Command{
 	Short: "Detach the aks daemon (map pins stay)",
 	Long: `Detach bookkeeping without dropping map pins.
 
-Pins under /sys/fs/bpf/aks are kept, but enforcement stops with the
-daemon (links are in-memory only: fail-OPEN until link pinning lands).
+Pins under /sys/fs/bpf/aks (maps and links) are kept, so kernel
+enforcement continues after the daemon exits.
 Use --release for a full release (detach and unpin /sys/fs/bpf/aks).`,
 	RunE: runStop,
 }
@@ -136,10 +136,9 @@ func runStop(cmd *cobra.Command, _ []string) error {
 		fmt.Fprintln(cmd.OutOrStdout(), "aks: released pins under /sys/fs/bpf/aks")
 		return nil
 	}
-	// Plain stop keeps map pins by design, but enforcement does NOT continue:
-	// links live in memory only, so killing the daemon detaches them
-	// (fail-OPEN until link pinning lands). This no-op reports the invariant.
-	fmt.Fprintln(cmd.OutOrStdout(), "aks: detached (map pins stay; enforcement stops with the daemon)")
+	// Plain stop keeps pins by design. Links are pinned, so enforcement
+	// continues after the daemon exits; --release is the full teardown.
+	fmt.Fprintln(cmd.OutOrStdout(), "aks: detached (pins stay; enforcement continues until stop --release)")
 	return nil
 }
 

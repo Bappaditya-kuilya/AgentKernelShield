@@ -240,20 +240,31 @@ resource "google_compute_instance" "dev" {
         gcloud auth configure-docker ${var.gar_region}-docker.pkg.dev --quiet
         docker pull ${var.container_image}
 
-        # Configure lsm=bpf if not already active
-        if ! grep -q "lsm=bpf" /proc/cmdline; then
-          echo "[startup] configuring lsm=bpf..."
+        # Configure BPF LSM if not already active. Append bpf to the
+        # existing lsm= list; replacing it with lsm=bpf alone would
+        # disable landlock/apparmor/etc.
+        ACTIVE_LSM=$(sed -n 's/.*[[:space:]]lsm=\([^ ]*\).*/\1/p' /proc/cmdline | head -1)
+        case ",$ACTIVE_LSM," in
+          *,bpf,*) ;;
+          *)
+          echo "[startup] configuring BPF LSM..."
+          GRUB_LSM=$(sed -n 's/.*[[:space:]]lsm=\([^" ]*\).*/\1/p' /etc/default/grub | head -1)
           if grep -q '^GRUB_CMDLINE_LINUX=' /etc/default/grub; then
-            sed -i 's/^GRUB_CMDLINE_LINUX="\(.*\)"/GRUB_CMDLINE_LINUX="\1 lsm=bpf"/' /etc/default/grub
+            if [ -n "$GRUB_LSM" ]; then
+              sed -i "s/lsm=[^\" ]*/lsm=${GRUB_LSM},bpf/" /etc/default/grub
+            else
+              sed -i 's/^GRUB_CMDLINE_LINUX="\(.*\)"/GRUB_CMDLINE_LINUX="\1 lsm=bpf"/' /etc/default/grub
+            fi
           else
             echo 'GRUB_CMDLINE_LINUX="lsm=bpf"' >> /etc/default/grub
           fi
           update-grub
           touch "$SETUP_DONE"
-          echo "[startup] rebooting to activate lsm=bpf..."
+          echo "[startup] rebooting to activate BPF LSM..."
           reboot
           exit 0
-        fi
+          ;;
+        esac
 
         touch "$SETUP_DONE"
       fi

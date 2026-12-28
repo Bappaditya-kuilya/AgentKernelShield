@@ -313,9 +313,9 @@ cd aks
 make        <span class="comment"># builds BPF + Go binary</span></code></pre>
 
   <h3 style="margin-top:1.5rem">Enable BPF LSM</h3>
-  <p>Add <code>lsm=bpf</code> to your kernel boot parameters:</p>
-  <pre><code><span class="comment"># /etc/default/grub</span>
-GRUB_CMDLINE_LINUX=<span class="str">"lsm=bpf"</span>
+  <p>Append <code>bpf</code> to your existing <code>lsm=</code> list in your kernel boot parameters (never replace the list with <code>lsm=bpf</code> alone — that disables landlock/apparmor and the other modules):</p>
+  <pre><code><span class="comment"># /etc/default/grub — keep your existing modules, append ,bpf</span>
+GRUB_CMDLINE_LINUX=<span class="str">"... lsm=landlock,lockdown,yama,apparmor,bpf"</span>
 
 sudo update-grub && sudo reboot</code></pre>
 
