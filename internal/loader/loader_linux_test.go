@@ -126,8 +126,9 @@ func TestDecodeEvent_fields(t *testing.T) {
 	copy(raw[24:40], "ollama\x00")
 	// [40:296] path = "/etc/passwd"
 	copy(raw[40:296], "/etc/passwd\x00")
-	// [296:300] dest_ip4 = 8.8.8.8 in network byte order
-	raw[296], raw[297], raw[298], raw[299] = 8, 8, 8, 8
+	// [296:300] dest_ip4 = 1.2.3.4 in network byte order (non-palindrome:
+	// an endian-flipping decode would yield 4.3.2.1)
+	raw[296], raw[297], raw[298], raw[299] = 1, 2, 3, 4
 	// [316:318] dest_port = 443
 	binary.LittleEndian.PutUint16(raw[316:318], 443)
 
@@ -142,7 +143,8 @@ func TestDecodeEvent_fields(t *testing.T) {
 	assert.Equal(t, "/etc/passwd", e.Path, "path")
 	assert.Equal(t, uint16(443), e.DestPort, "dest_port")
 	assert.NotNil(t, e.DestIP, "dest_ip should be set")
-	assert.Equal(t, "8.8.8.8", e.DestIP.String(), "dest_ip value")
+	assert.Equal(t, "1.2.3.4", e.DestIP.String(), "dest_ip value")
+	assert.Equal(t, uint32(0x04030201), blockedIPv4Key(net.ParseIP("1.2.3.4").To4()), "blocked_ipv4 key must match kernel s_addr host-u32")
 	// timestamp = boot(epoch) + 1s = Unix second 1
 	assert.Equal(t, int64(1), e.Timestamp.Unix(), "timestamp")
 }

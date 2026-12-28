@@ -494,17 +494,18 @@ func walkCollect(root, pattern string, skip map[string]bool) ([]string, error) {
 // attach wires tracepoints and LSM hooks.
 func (l *Loader) attach() error {
 	hooks := []struct {
+		name   string
 		prog   *ebpf.Program
 		linker func(*ebpf.Program) (link.Link, error)
 	}{
 		// Observation tracepoints
-		{l.objs.TraceOpenat, func(p *ebpf.Program) (link.Link, error) {
+		{"trace_openat", l.objs.TraceOpenat, func(p *ebpf.Program) (link.Link, error) {
 			return link.Tracepoint("syscalls", "sys_enter_openat", p, nil)
 		}},
-		{l.objs.TraceExecve, func(p *ebpf.Program) (link.Link, error) {
+		{"trace_execve", l.objs.TraceExecve, func(p *ebpf.Program) (link.Link, error) {
 			return link.Tracepoint("syscalls", "sys_enter_execve", p, nil)
 		}},
-		{l.objs.TraceConnect, func(p *ebpf.Program) (link.Link, error) {
+		{"trace_connect", l.objs.TraceConnect, func(p *ebpf.Program) (link.Link, error) {
 			return link.Tracepoint("syscalls", "sys_enter_connect", p, nil)
 		}},
 		// Process lineage tracepoints (always attached; entry_comm controls activity)
@@ -512,23 +513,23 @@ func (l *Loader) attach() error {
 		// fires with the original filename BEFORE shebang processing. This allows
 		// matching execve("/usr/bin/gemini") even though the process ultimately
 		// runs as node after shebang interpretation.
-		{l.objs.TraceExecLineage, func(p *ebpf.Program) (link.Link, error) {
+		{"trace_exec_lineage", l.objs.TraceExecLineage, func(p *ebpf.Program) (link.Link, error) {
 			return link.Tracepoint("syscalls", "sys_enter_execve", p, nil)
 		}},
-		{l.objs.TraceForkLineage, func(p *ebpf.Program) (link.Link, error) {
+		{"trace_fork_lineage", l.objs.TraceForkLineage, func(p *ebpf.Program) (link.Link, error) {
 			return link.Tracepoint("sched", "sched_process_fork", p, nil)
 		}},
-		{l.objs.TraceExitLineage, func(p *ebpf.Program) (link.Link, error) {
+		{"trace_exit_lineage", l.objs.TraceExitLineage, func(p *ebpf.Program) (link.Link, error) {
 			return link.Tracepoint("sched", "sched_process_exit", p, nil)
 		}},
 		// LSM enforcement hooks (synchronous, system-wide)
-		{l.objs.LsmFileOpen, func(p *ebpf.Program) (link.Link, error) {
+		{"lsm_file_open", l.objs.LsmFileOpen, func(p *ebpf.Program) (link.Link, error) {
 			return link.AttachLSM(link.LSMOptions{Program: p})
 		}},
-		{l.objs.LsmSocketConnect, func(p *ebpf.Program) (link.Link, error) {
+		{"lsm_socket_connect", l.objs.LsmSocketConnect, func(p *ebpf.Program) (link.Link, error) {
 			return link.AttachLSM(link.LSMOptions{Program: p})
 		}},
-		{l.objs.LsmBprmCheck, func(p *ebpf.Program) (link.Link, error) {
+		{"lsm_bprm_check", l.objs.LsmBprmCheck, func(p *ebpf.Program) (link.Link, error) {
 			return link.AttachLSM(link.LSMOptions{Program: p})
 		}},
 	}
@@ -542,8 +543,26 @@ func (l *Loader) attach() error {
 			return err
 		}
 		l.links = append(l.links, lnk)
+		if err := l.pinLink(h.name, lnk); err != nil {
+			return fmt.Errorf("pinning link %s: %w", h.name, err)
+		}
 	}
 	return nil
+}
+
+// pinLink persists a link under PinPath/links so enforcement survives
+// daemon exit (including kill -9): pinned links keep programs attached
+// after the fd closes. A stale pin from a previous daemon is removed
+// first (removing the pin detaches its program; the new link replaces
+// it). Full cleanup is UnpinAll (stop --release), which removes PinPath.
+func (l *Loader) pinLink(name string, lnk link.Link) error {
+	dir := filepath.Join(PinPath, "links")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	p := filepath.Join(dir, name)
+	_ = os.Remove(p)
+	return lnk.Pin(p)
 }
 
 // ReadEvent blocks until the next kernel event arrives and decodes it.
@@ -718,8 +737,9 @@ func (l *Loader) Detach() error {
 }
 
 // Close is a backwards-compatible alias for Detach: it stops this Loader's
-// attachment but KEEPS pins under PinPath (normal `stop` keeps enforcement
-// policy for the next `watch`). Use Release for full removal.
+// readers but KEEPS pins under PinPath — pinned maps AND links keep kernel
+// enforcement active after the daemon exits. Use UnpinAll / `stop --release`
+// for full removal.
 func (l *Loader) Close() error { return l.Detach() }
 
 // UnpinAll removes everything under PinPath. Usable without a Loader
@@ -731,12 +751,20 @@ func UnpinAll() error {
 	return nil
 }
 
+// blockedIPv4Key converts a 4-byte IP to the blocked_ipv4 map key. The
+// kernel compares against sin_addr.s_addr loaded as a host u32, so the key
+// is the little-endian interpretation of the network-order bytes:
+// 1.2.3.4 ([1,2,3,4]) → 0x04030201.
+func blockedIPv4Key(ip4 []byte) uint32 {
+	return binary.LittleEndian.Uint32(ip4)
+}
+
 // BlockIP adds an address to the runtime block map (v4 → blocked_ipv4,
 // v6 → blocked_ipv6). Called by the daemon when the detector flags a
 // connection. Behavior change (Phase 4): v6 no longer errors, it blocks.
 func (l *Loader) BlockIP(ip net.IP) error {
 	if ip4 := ip.To4(); ip4 != nil {
-		key := binary.BigEndian.Uint32(ip4)
+		key := blockedIPv4Key(ip4)
 		val := uint8(1)
 		return l.objs.BlockedIPv4.Put(key, val)
 	}
@@ -800,19 +828,19 @@ func decodeEvent(raw []byte, bootWall time.Time) (events.Event, error) {
 	e.Comm = nullStr(raw[24:40])
 	e.Path = nullStr(raw[40:296])
 
-	destIP4 := binary.LittleEndian.Uint32(raw[296:300])
 	e.DestPort = binary.LittleEndian.Uint16(raw[316:318])
 
-	// is_ipv6 at [318]: v6 bytes are network order — copy verbatim, no
-	// endian conversion (a non-palindrome test pins the byte order).
+	// dest_ip4/dest_ip6 are network byte order (sin_addr.s_addr copy in
+	// BPF): copy verbatim, no endian conversion. Converting (LE read +
+	// BE write) reverses the address — a non-palindrome test pins this.
 	if raw[318] != 0 {
 		ip := make(net.IP, net.IPv6len)
 		copy(ip, raw[300:316])
 		e.DestIP = ip
-	} else if destIP4 != 0 {
-		b := make([]byte, 4)
-		binary.BigEndian.PutUint32(b, destIP4)
-		e.DestIP = net.IP(b)
+	} else if raw[296] != 0 || raw[297] != 0 || raw[298] != 0 || raw[299] != 0 {
+		ip := make(net.IP, net.IPv4len)
+		copy(ip, raw[296:300])
+		e.DestIP = ip
 	}
 
 	// Cgroup attribution tail (append-only): present on 328-byte events.
