@@ -21,3 +21,5 @@ jobs:
           BIN=$(cargo test --test attack --no-run --message-format=json | jq -r 'select(.target.name=="attack" and .executable) | .executable' | tail -n1)
           echo "attack binary: $BIN"
           sudo MJAIL_ATTACK_REQUIRE=1 "$BIN" --nocapture
+      - name: Learn smoke (strace draft policy)
+        run: ./target/debug/mcpjail learn -- /bin/cat README.md | grep -q 'version = 1'
