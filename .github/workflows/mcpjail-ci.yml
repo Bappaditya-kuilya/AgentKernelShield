@@ -8,10 +8,13 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install bubblewrap + strace
         run: sudo apt-get update && sudo apt-get install -y bubblewrap strace
       - name: Unit tests
         run: cargo test --bins
+      # GitHub runners block unprivileged-userns loopback setup
+      # (bwrap: Failed RTM_NEWADDR), which would silently skip the gate.
+      # Run it as root (bwrap skips userns for root) and require it to run.
       - name: Attack suite (release gate)
-        run: cargo test --test attack -- --nocapture
+        run: sudo MJAIL_ATTACK_REQUIRE=1 cargo test --test attack -- --nocapture

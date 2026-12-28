@@ -97,11 +97,15 @@ fn supported() -> bool {
         let p = f.policy("probe.toml", "", "");
         let out = f.run(&p, &["/bin/true"]);
         if !out.status.success() {
-            eprintln!(
-                "SKIP attack suite: trivial jail failed (exit {:?}): {}",
+            let msg = format!(
+                "trivial jail failed (exit {:?}): {}",
                 out.status.code(),
                 String::from_utf8_lossy(&out.stderr)
             );
+            if std::env::var_os("MJAIL_ATTACK_REQUIRE").is_some() {
+                panic!("attack environment unsupported but MJAIL_ATTACK_REQUIRE is set: {msg}");
+            }
+            eprintln!("SKIP attack suite: {msg}");
             false
         } else {
             true
