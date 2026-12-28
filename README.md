@@ -1,135 +1,170 @@
-# mcpjail
+<div align="center">
+  <img src="assets/agentkernelshield-logo.svg" width="220" alt="AgentKernelShield emblem"/>
+</div>
 
-`mcpjail` is a rootless jail for one command, aimed first at local (stdio)
-MCP servers. `mcpjail` starts the server itself, so it knows exactly which
-process to confine. The kernel inherits the sandbox rules to every child
-process the server spawns. No root daemon, no boot changes.
+# aks
 
-```
-mcpjail run --policy fs-server.toml -- node ./mcp-server.js
-```
+eBPF-based runtime security for AI inference workloads.
 
-## What it blocks
+Aks attaches to AI agent processes (Claude Code, Gemini CLI, Ollama) and enforces a behavioral profile at the kernel level, blocking unexpected file access, network connections, and subprocess spawning before they complete. No code changes required in the target process.
 
-- Reading or writing any file the policy does not grant. Only granted paths
-  exist inside the jail, so secret files, the Docker socket, and `$HOME`
-  simply are not there.
-- Reaching any domain the policy does not list. Inside the jail there is no
-  network route except a proxy on a Unix socket. The proxy resolves DNS,
-  rejects private, loopback, and link-local addresses (including cloud
-  metadata endpoints), connects to the exact address it checked, and logs
-  every allow and deny.
-- Planting code that runs outside the jail. `.git/hooks`, `.git/config`,
-  `.mcp.json`, and `.claude/` inside granted trees are forced read-only.
-- Leaking environment variables. Only variables named in `env.pass` reach
-  the jailed process.
-- Host process attacks. Landlock applies a second file check, and a seccomp
-  filter blocks `ptrace`, `mount`, `bpf`, `io_uring_setup`, and namespace
-  creation.
-- Escapes by symlink, rename, copy, or hardlink. Symlink targets outside the
-  jail do not exist inside it. `mcpjail` refuses to start at all if a granted
-  tree contains a hardlinked file, because a hardlink can alias a secret
-  inode from outside.
+## Prior art
 
-If any layer cannot be set up, the process does not start. MCP stdin and
-stdout pass through unchanged.
+AKS builds on two prior projects. **Aks** (Bappaditya-kuilya) provides kernel-level behavioral profiles for agent processes via BPF LSM with process-tree tracking (Go + C); AKS differs by adding tool-scoped policy switching per MCP tool call, where Aks uses one static profile per agent. **AgentSight** (eunomia-bpf) provides observability linking prompts, model calls, and tool decisions to system effects (Rust, MIT); AKS differs by enforcing policy inline in the kernel, where AgentSight observes without blocking.
 
-## What it does not block
+## How it works
 
-This list is deliberate. `mcpjail` does not stop:
-
-- Sending data to an allowed domain. A server allowed to call
-  `api.github.com` can post a secret there as a gist.
-- Damaging files the policy lets it write.
-- Returning lies or injected text to the agent. That layer belongs to
-  tool-call gating such as ScopeGate. ScopeGate decides whether an agent may
-  call a tool; `mcpjail` decides what that tool's process can touch.
-- Prompt injection, TLS or prompt capture, and kernel exploits. Use a VM
-  for hostile code. macOS and Windows are not supported in v1.
-
-## Install
-
-Requirements: Linux with kernel 5.13 or newer (Landlock), and `bubblewrap`
-(`bwrap`) on `PATH`. Kernel 6.7 or newer enables Landlock TCP rules; this
-design relies on namespaces for network isolation, so older kernels still
-work for file and env confinement.
-
-Build from source. Signed release binaries are planned for the 1.0 milestone
-and are not available yet.
-
-```
-cargo build --release
-sudo install -m755 target/release/mcpjail /usr/local/bin/
+```mermaid
+flowchart LR
+    A["AI process<br/>claude / gemini / ollama"] -->|syscalls| B["Linux Kernel<br/>eBPF LSM hooks<br/>file_open / socket_connect / bprm_check"]
+    B -->|ringbuf events| C["aks daemon<br/>profile → ALLOW / BLOCK"]
+    C -->|JSON + SSE| D["Audit log / SIEM<br/>Web UI :7394"]
 ```
 
-Run `mcpjail doctor` to check the kernel, Landlock, `bwrap`, and AppArmor.
-Ubuntu 24.04 note: AppArmor can block `bwrap` from creating user namespaces.
-`mcpjail doctor` detects the common cases and prints a fix. Installing an
-AppArmor profile needs `sudo` once.
-
-## Policy
-
-One TOML file. Unknown keys are errors. Nothing listed means denied.
-
-```toml
-version = 1
-
-[fs]
-read  = ["$PROJECT"]
-write = ["$PROJECT/out", "$TMP"]
-mask  = [".env", ".env.*", "*.pem"]
-
-[net]
-allow = ["api.github.com:443"]
-
-[env]
-pass = ["PATH", "LANG", "GITHUB_TOKEN"]
+```
+AI process (claude, gemini, ollama, ...)
+        │ syscalls
+        ▼
+Linux Kernel: eBPF LSM hooks (file_open, socket_connect, bprm_check)
+        │ ring buffer events
+        ▼
+aks daemon: evaluates against profile → ALLOW / BLOCK
+        │ JSON + real-time UI
+        ▼
+Audit log / SIEM
 ```
 
-Rules worth knowing:
+- **Kernel layer** (`bpf/`): tracepoints observe syscalls; LSM hooks enforce policy inline
+- **Process lineage** (`bpf/probe.c`): tracks agent process trees by PID — follows forks and execs so child processes (`node`, `sh`, `git`) are attributed to the correct agent
+- **Profiles** (`profiles/`): YAML files defining allowed paths, networks, and commands per framework
+- **Detector** (`internal/detector`): evaluates kernel events against the loaded profile
+- **Tool switching** (`internal/switch` library, `middleware/python/aks_client.py` client): the `enter_tool`/`exit_tool` protocol over `/run/aks/aks.sock` is implemented and unit-tested, but no `aks` subcommand serves the socket yet — `aks watch` does not open it, so per-tool switching is not live (see Testing below for the VM gates).
+- **Audit** (`internal/audit`): one JSON line per decision, stdout or file
+- **Web UI** (`internal/ui`): real-time event feed with BLOCK/ALLOW badges, served over SSE
 
-- System libraries and interpreters under `/usr` are read-only by a built-in
-  base set. An interpreter installed elsewhere (for example nvm-managed
-  Node under `$HOME`) needs an explicit `read` grant for its directory.
-  `mcpjail run` fails at startup with that instruction when the command
-  binary is not visible inside the jail.
-- `$PROJECT` is the directory `mcpjail run` was started from. `$TMP` is
-  `$TMPDIR` or `/tmp`. `$HOME` is never visible unless granted.
-- `mask` patterns match files that exist at launch. Matched files are
-  served as empty writable files. Files created later are not masked.
-- Relative paths resolve against `$PROJECT`.
+## Tech Stack
 
-## Commands
-
-| Command | Does |
+| Layer | Tech |
 |---|---|
-| `mcpjail run --policy P -- CMD` | Run a command jailed by policy `P` |
-| `mcpjail learn -- CMD` | Run under `strace` without protection and print a draft policy for review. Trusted code only |
-| `mcpjail check P` | Validate a policy and print the effective grants |
-| `mcpjail explain P PATH` | Say whether a path or domain is allowed, and by which rule |
-| `mcpjail doctor` | Check kernel, Landlock ABI, `bwrap`, and AppArmor |
+| Daemon | Go 1.24 (`cmd/aks`, `internal/`) |
+| eBPF | C (`bpf/probe.c`, `bpf/lsm.c`), `clang` + `bpftool`, CO-RE |
+| Loader | `github.com/cilium/ebpf`, ringbuf, LSM attach, uprobes |
+| CLI | `github.com/spf13/cobra` |
+| Profiles | YAML (`gopkg.in/yaml.v3`), `doublestar` globs, CIDR match |
+| Kernel | Linux 5.7+ `CONFIG_BPF_LSM=y`, `lsm=bpf`, BTF `/sys/kernel/btf/vmlinux` |
+| UI / Audit | SSE + embedded static HTML, JSONL to stdout/file |
+| Test | `go test -race`, `testify`, QEMU `linux-image-generic` e2e |
 
-`learn` never auto-grants `$HOME` paths or domains. It emits them as
-`# REVIEW` comments. File denials inside the jail cannot be reported
-precisely without root: the program sees "permission denied" or
-"no such file". Use `explain` and `learn` to debug file access. Network
-denials are logged by the proxy.
+## Requirements
 
-## Development
+- Linux kernel 5.7+ with `CONFIG_BPF_LSM=y`
+- Boot param: `lsm=bpf` (add to `GRUB_CMDLINE_LINUX` in `/etc/default/grub`)
+- `clang`, `llvm`, `bpftool`, `linux-headers`
+- Root privileges to load eBPF programs
+- Go 1.24+
 
+## Quick start
+
+```bash
+# Install from latest release (Linux amd64/arm64)
+curl -fsSL https://github.com/Bappaditya-kuilya/aks/releases/latest/download/install.sh | sudo bash
+
+# Watch an AI agent with the built-in profile
+sudo aks watch --framework gemini-cli
+
+# With real-time web UI at http://localhost:7394
+sudo aks watch --framework claude-code --ui
+
+# Use a custom profile
+sudo aks watch --profile /path/to/custom.yaml
+
+# List available profiles
+aks profile list
+
+# Validate a policy file (strict schema, line+reason errors)
+aks policy check ./profiles/ollama.yaml
+
+# Stop: plain `stop` keeps pins (fail-closed, enforcement continues); `--release` unpins maps.
+# Killing `aks watch` detaches links instead — fail-OPEN until link pinning lands. See docs/rollback.md.
+sudo aks stop [--release]
 ```
-cargo test
+
+## Output
+
+```json
+{"ts":"2026-01-01T00:00:00Z","pid":1234,"comm":"gemini","event":"file_open","path":"/etc/passwd","action":"BLOCK","reason":"matches denied path pattern"}
+{"ts":"2026-01-01T00:00:01Z","pid":1234,"comm":"node","event":"net_connect","dest_ip":"1.2.3.4","dest_port":443,"action":"ALLOW","reason":"default policy: allow — destination network not in allowlist"}
 ```
 
-Unit tests cover policy parsing, explanations, the proxy, and the `learn`
-strace parser. `tests/attack.rs` is the release gate: each attack (secret
-reads, symlink and hardlink escapes, `.git/hooks` writes, direct TCP/UDP/DNS
-exfiltration, metadata endpoints, Unix sockets, env leaks, `ptrace`, signals
-to host processes, thread storms, and killing the `mcpjail` parent) also has
-an allowed-action control that must keep working. The attack suite skips
-with a printed reason when the environment cannot create namespaces or
-Landlock; CI on Ubuntu 24.04 is the real gate.
+## Process lineage tracking
 
-Status: `0.x`. The policy format is frozen only at 1.0, after all attack
-gates pass on a real kernel and someone outside this project has tried to
-break it.
+AI agents spawn many child processes (`node`, `sh`, `python3`, `git`, ...) that share comm names with unrelated system processes. Without lineage tracking, aks would either miss agent children or produce noise from VS Code, SSH daemons, and cron jobs with the same comm.
+
+Aks solves this with BPF process lineage tracking:
+
+1. `entry_comm` in the profile names the agent's root process (e.g. `gemini`)
+2. A `sched_process_exec` tracepoint detects when that process starts and adds its PID to `watched_pids`
+3. A `sched_process_fork` tracepoint propagates membership to all descendants
+4. A `sched_process_exit` tracepoint removes PIDs when processes exit (prevents PID reuse false positives)
+5. Observation tracepoints only emit events for PIDs in `watched_pids`
+
+Result: aks sees exactly the agent's process tree — nothing more.
+
+```yaml
+# profiles/gemini-cli.yaml
+entry_comm: gemini   # root process to track
+```
+
+## Profiles
+
+| Profile | Entry process | Status |
+|---|---|---|
+| `ollama` | `ollama` | Available |
+| `claude-code` | `claude` | Available |
+| `gemini-cli` | `gemini` | Available |
+
+## Testing
+
+```bash
+# Unit tests (works on macOS and Linux, no eBPF required)
+make test-unit
+# = go test ./internal/... -race -count=1
+
+# Integration / e2e test (Linux + root, requires BPF LSM enabled)
+make test-integration
+# = make bpf + sudo go test -tags integration ./test/e2e/
+
+# Bypass suite: evasion vectors (VM-only, same requirements as e2e)
+# sudo go test -tags integration -run TestBypass ./test/e2e/
+
+# Middleware unit tests (no root needed)
+# cd middleware/python && python3 -m unittest
+
+# Full enforcement gates (VM only: Ubuntu 24.04, lsm=bpf, root)
+# sudo go test -tags integration -v -count=1 ./test/e2e/
+# sudo go test -tags integration -run TestBypass ./test/e2e/
+# ./test/bench/bench.sh
+```
+
+How to test blocking manually (no agent needed):
+
+```bash
+make bpf && make build
+echo demo-secret > /tmp/secret.txt
+sudo ./aks watch --profile ./test-gemini.yaml --bpf-obj bpf/aks.bpf.o > /tmp/aks-gemini.jsonl &
+# in another shell (unwatched, should succeed):
+cat /tmp/secret.txt
+# via watched tree — run through gemini CLI:
+# > read @/tmp/secret.txt   # expect BLOCK file_open /tmp/secret.txt + EPERM
+grep BLOCK /tmp/aks-gemini.jsonl
+```
+
+## Security
+
+Found an enforcement bypass or fail-open bug? Please report it privately via
+[GitHub Security Advisories](https://github.com/Bappaditya-kuilya/AgentKernelShield/security/advisories/new)
+— see [SECURITY.md](SECURITY.md) for scope and disclosure. Do not open a public issue for vulnerabilities.
+
+## Demo
+
+See [`coder/`](coder/) for a Coder workspace template that provisions a Ubuntu VM with aks, Claude Code, and Gemini CLI, and runs live jailbreak blocking scenarios.

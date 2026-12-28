@@ -1,18 +1,54 @@
-/target/
-.env
-*.log
-coverage.*
+# Binary (root-level only)
+/aks
+
+# eBPF build artifacts
+bpf/*.o
+bpf/vmlinux.h
+
+# Go
+*.test
+/vendor/
+
+# Test artifacts
+test/e2e/target/target
+test/e2e/bypass_target/bypass_target
+
+# Python
+__pycache__/
+*.pyc
+
+# Local agent/harness skill installs (machine-specific, reinstall via skill tool / npx)
+.agents/
+.claude/
+.opencode/
+skills-lock.json
+
+# Local-only verification notes (per-machine, never push)
+docs/VM-CHECKLIST.md
+
+# Editor
 .DS_Store
 .idea/
 .vscode/
 *.swp
 *.swo
 
-# Local agent/harness skill installs (machine-specific)
-.agents/
-.claude/
-.opencode/
-skills-lock.json
+# Terraform
+**/.terraform/
+*.tfstate
+*.tfstate.backup
+coder/coder-template/terraform.tfvars
+checkpoints/
+.terraform.lock.hcl
 
-# Generated knowledge graph (run: graphify extract . --code-only)
-graphify-out/
+# Release artifacts
+aks-linux-*
+release/
+*.tar.gz
+
+# Test / debug artifacts
+coverage.*
+*.log
+
+# Local env
+.env
