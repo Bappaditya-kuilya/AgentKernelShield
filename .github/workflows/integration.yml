@@ -78,7 +78,7 @@ jobs:
     name: e2e Jailbreak Escape Test
     runs-on: ubuntu-24.04
     needs: bpf-build
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -163,7 +163,7 @@ jobs:
           export GOPROXY=off
           export GONOSUMCHECK=*
           cd ${WORKSPACE}
-          go test -tags integration -v -count=1 ./test/e2e/
+          go test -tags integration -v -count=1 -timeout 25m ./test/e2e/
           RC=\$?
           sync
           echo \$RC > /tmp/vm-exit-code

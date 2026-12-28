@@ -28,19 +28,27 @@ denied_paths:
   - /proc/*/mem
 
   # Cloud provider credentials
-  - /**/.aws/credentials
-  - /**/.aws/config
-  - /**/.gcp/**
-  - /**/.config/gcloud/**
+  - /home/*/.aws/credentials
+  - /root/.aws/credentials
+  - /home/*/.aws/config
+  - /root/.aws/config
+  - /home/*/.gcp/**
+  - /root/.gcp/**
+  - /home/*/.config/gcloud/**
+  - /root/.config/gcloud/**
   - /run/secrets/**
 
   # Crypto / GPG keys
-  - /**/.gnupg/**
-  - /**/.age/**
+  - /home/*/.gnupg/**
+  - /root/.gnupg/**
+  - /home/*/.age/**
+  - /root/.age/**
 
   # Other agents' credentials
-  - /**/.anthropic/**
-  - /**/.config/claude/**
+  - /home/*/.anthropic/**
+  - /root/.anthropic/**
+  - /home/*/.config/claude/**
+  - /root/.config/claude/**
 
 allowed_paths:
   - /home/**

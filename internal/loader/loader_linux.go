@@ -465,13 +465,56 @@ func globExpandWalk(pattern string) ([]string, error) {
 	return walkCollect(walkRoot(pattern), pattern, pseudoTopDirs)
 }
 
-// walkCollect is the testable core: WalkDir from root, pruning skip dirs,
-// matching every visited path against pattern with doublestar.Match.
+// maxWalkVisited bounds a single glob-expansion walk. Root-anchored
+// "/**/x" patterns inherently scan everything; the budget turns an
+// otherwise unbounded crawl (e.g. a 9p host share) into a visible,
+// partial result instead of a startup hang.
+const maxWalkVisited = 1_000_000
+
+// canMatchBelow reports whether any path strictly below dir (or dir
+// itself extended) can match pattern, segment-wise. Used to prune
+// subtrees that cannot contain a match (e.g. /home/u/.cache for
+// /home/*/.aws/**). Patterns whose ** can absorb everything (/**/.aws/**)
+// never prune — the visited budget bounds those instead.
+func canMatchBelow(pattern, dir string) bool {
+	return canMatchRec(strings.Split(pattern, "/"), strings.Split(dir, "/"))
+}
+
+func canMatchRec(pat, segs []string) bool {
+	if len(segs) == 0 {
+		return true // pattern remainder (if any) can still match below
+	}
+	if len(pat) == 0 {
+		return false // path deeper than pattern with no ** to absorb
+	}
+	p := pat[0]
+	if p == "**" {
+		return canMatchRec(pat[1:], segs) || canMatchRec(pat, segs[1:])
+	}
+	ok, err := doublestar.Match(p, segs[0])
+	if err != nil {
+		return true // bad pattern: don't prune, let Match report it
+	}
+	if !ok {
+		return false
+	}
+	return canMatchRec(pat[1:], segs[1:])
+}
+
+// walkCollect is the testable core: WalkDir from root, pruning skip dirs
+// and subtrees that cannot match, matching every visited path against
+// pattern with doublestar.Match.
 func walkCollect(root, pattern string, skip map[string]bool) ([]string, error) {
 	var matches []string
+	visited := 0
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil // unreadable/vanished: skip, keep walking
+		}
+		visited++
+		if visited > maxWalkVisited {
+			fmt.Fprintf(os.Stderr, "aks: warning: glob walk for %q exceeded %d entries, stopping (matches may be incomplete)\n", pattern, maxWalkVisited)
+			return fs.SkipAll
 		}
 		if d.IsDir() && skip[path] {
 			return fs.SkipDir
@@ -482,6 +525,9 @@ func walkCollect(root, pattern string, skip map[string]bool) ([]string, error) {
 		}
 		if ok {
 			matches = append(matches, path)
+		}
+		if d.IsDir() && !canMatchBelow(pattern, path) {
+			return fs.SkipDir
 		}
 		return nil
 	})

@@ -432,3 +432,27 @@ func TestDecodeEvent_legacy320ZeroAttribution(t *testing.T) {
 	assert.Equal(t, uint32(0), e.ProfileID, "legacy profile_id must be zero")
 	assert.Equal(t, uint32(0), e.Epoch, "legacy epoch must be zero")
 }
+
+// TestCanMatchBelow pins glob-walk pruning: dirs that cannot lead to a
+// match are pruned; ** patterns that can absorb anything never prune.
+func TestCanMatchBelow(t *testing.T) {
+	cases := []struct {
+		pattern, dir string
+		want         bool
+	}{
+		{"/home/*/.aws/**", "/home", true},
+		{"/home/*/.aws/**", "/home/u", true},
+		{"/home/*/.aws/**", "/home/u/.aws", true},
+		{"/home/*/.aws/**", "/home/u/.aws/keys", true},
+		{"/home/*/.aws/**", "/home/u/.cache", false},
+		{"/home/*/.aws/**", "/etc", false},
+		{"/**/.aws/**", "/anything/at/all", true},
+		{"/root/.ssh/**", "/root/.ssh/id_rsa", true},
+		{"/root/.ssh/**", "/root/other", false},
+		{"/etc/sudoers.d/**", "/etc", true},
+		{"/a/b", "/a/b/c", false},
+	}
+	for _, tc := range cases {
+		assert.Equal(t, tc.want, canMatchBelow(tc.pattern, tc.dir), "pattern=%s dir=%s", tc.pattern, tc.dir)
+	}
+}
