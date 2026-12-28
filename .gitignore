@@ -52,3 +52,7 @@ coverage.*
 
 # Local env
 .env
+
+# Rust leftovers / generated graphs
+/target/
+graphify-out/
