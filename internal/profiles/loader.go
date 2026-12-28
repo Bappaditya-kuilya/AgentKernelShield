@@ -68,6 +68,17 @@ func (p *Profile) validate(data []byte) error {
 		return fmt.Errorf("line %d: entry_comm %q exceeds 15 char kernel comm limit (TASK_COMM_LEN)", line, p.EntryComm)
 	}
 
+	// Refuse the host-wide trap: with no entry_comm and no watched_comms,
+	// the kernel (bpf/lsm.c pid_is_watched) enforces on EVERY process.
+	// A profile must name its agent process tree explicitly.
+	if strings.TrimSpace(p.EntryComm) == "" && len(p.WatchedComms) == 0 {
+		line := mapKeyLine(root, "name")
+		if line == 0 {
+			line = 1
+		}
+		return fmt.Errorf("line %d: profile %q has no entry_comm or watched_comms: empty entry_comm enforces on the whole host; set entry_comm to the agent binary name", line, p.Name)
+	}
+
 	hasNew := p.Default != "" || p.Baseline != nil || len(p.Tools) > 0 || p.Restricted != nil
 	if !hasNew {
 		return nil

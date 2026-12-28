@@ -12,6 +12,7 @@ import (
 const validFullPolicy = `
 version: 1
 name: research-bot
+entry_comm: research-bot
 default: deny
 baseline:
   exec: [/usr/bin/python3]
@@ -113,6 +114,7 @@ func TestPolicy_BadFSBaseline(t *testing.T) {
 	_, err := profiles.LoadBytes([]byte(`
 version: 1
 name: x
+entry_comm: x
 default: deny
 baseline:
   fs: banana
@@ -176,6 +178,7 @@ func TestPolicy_MalformedNetTool(t *testing.T) {
 	_, err := profiles.LoadBytes([]byte(`
 version: 1
 name: x
+entry_comm: x
 default: deny
 baseline:
   fs: read_write
@@ -271,7 +274,7 @@ func TestPolicy_LegacyYamlsStillLoad(t *testing.T) {
 }
 
 func TestPolicy_LegacyMinimalStillLoads(t *testing.T) {
-	p, err := profiles.LoadBytes([]byte(`name: test`))
+	p, err := profiles.LoadBytes([]byte("name: test\nentry_comm: test-agent"))
 	require.NoError(t, err)
 	assert.Equal(t, "test", p.Name)
 }
@@ -280,6 +283,7 @@ func TestPolicy_LegacyVersionStringStillLoads(t *testing.T) {
 	p, err := profiles.LoadBytes([]byte(`
 name: ollama
 version: "1.0"
+entry_comm: ollama
 default_policy: deny
 `))
 	require.NoError(t, err)

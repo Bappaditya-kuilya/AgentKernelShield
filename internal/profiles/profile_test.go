@@ -121,6 +121,7 @@ func TestMatchIP_ExternalDenied(t *testing.T) {
 func TestDefaultDeny_AllowPolicy(t *testing.T) {
 	p, err := profiles.LoadBytes([]byte(`
 name: permissive
+entry_comm: permissive
 default_policy: allow
 allowed_networks:
   - 127.0.0.0/8
@@ -134,6 +135,7 @@ allowed_networks:
 func TestMatchPath_DenyBeforeAllow(t *testing.T) {
 	p, err := profiles.LoadBytes([]byte(`
 name: test
+entry_comm: test-agent
 denied_paths:
   - /etc/passwd
 allowed_paths:
@@ -149,8 +151,9 @@ allowed_paths:
 // ── watched_comms ─────────────────────────────────────────────────────────────
 
 func TestWatchComm_EmptyListWatchesAll(t *testing.T) {
-	p, err := profiles.LoadBytes([]byte(`name: test`))
-	require.NoError(t, err)
+	// Struct-level semantics (LoadBytes refuses empty entry_comm at parse
+	// time; WatchComm itself still watches all when both are empty).
+	p := &profiles.Profile{Name: "test"}
 	for _, comm := range []string{"node", "systemd", "anything"} {
 		assert.True(t, p.WatchComm(comm), "empty watched_comms should watch %s", comm)
 	}
@@ -212,8 +215,8 @@ func TestEntryComm_LengthValidation(t *testing.T) {
 		comm    string
 		wantErr bool
 	}{
-		{name: "empty ok", yaml: "name: test\n", comm: "", wantErr: false},
-		{name: "empty string ok", yaml: "name: test\nentry_comm: \"\"\n", comm: "", wantErr: false},
+		{name: "empty refused (host-wide)", yaml: "name: test\n", comm: "", wantErr: true},
+		{name: "empty string refused", yaml: "name: test\nentry_comm: \"\"\n", comm: "", wantErr: true},
 		{name: "15 ok", yaml: "name: test\nentry_comm: \"123456789012345\"\n", comm: "123456789012345", wantErr: false},
 		{name: "16 rejected", yaml: "name: test\nentry_comm: \"1234567890123456\"\n", wantErr: true},
 		{name: "long rejected", yaml: "name: test\nentry_comm: \"averylongprocessname\"\n", wantErr: true},
@@ -277,7 +280,7 @@ func TestMatchCommand_ShellDenied(t *testing.T) {
 }
 
 func TestMatchCommand_EmptyListDefersToDefault(t *testing.T) {
-	p, err := profiles.LoadBytes([]byte(`name: test`))
+	p, err := profiles.LoadBytes([]byte("name: test\nentry_comm: test-agent"))
 	require.NoError(t, err)
 	// With no allowed_commands list, every command defers to the default
 	// policy so exec behavior is identical to path-only evaluation.

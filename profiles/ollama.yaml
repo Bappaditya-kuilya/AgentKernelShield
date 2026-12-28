@@ -2,6 +2,10 @@ name: ollama
 version: "1.0"
 description: Behavioral profile for Ollama LLM server
 
+# Scope enforcement to the ollama process tree. Required: an empty
+# entry_comm would make the kernel enforce on the whole host.
+entry_comm: ollama
+
 # Default policy when no rule matches: deny is safest
 default_policy: deny
 

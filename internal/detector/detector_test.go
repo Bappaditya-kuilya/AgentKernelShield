@@ -153,6 +153,7 @@ func TestEvaluate_ExecWithoutCommandList_PathVerdictUnchanged(t *testing.T) {
 	// opens: path rules first, then the default policy.
 	p, err := profiles.LoadBytes([]byte(`
 name: test
+entry_comm: test-agent
 default_policy: deny
 allowed_paths:
   - /tmp/**
@@ -176,6 +177,7 @@ allowed_paths:
 func TestEvaluate_ExecWithoutCommandList_AllowDefaultUnchanged(t *testing.T) {
 	p, err := profiles.LoadBytes([]byte(`
 name: test
+entry_comm: test-agent
 default_policy: allow
 `))
 	require.NoError(t, err)
@@ -211,6 +213,7 @@ func TestEvaluate_UnknownEventType_DeniedUnderDenyDefault(t *testing.T) {
 func TestEvaluate_UnknownEventType_AllowedUnderAllowDefault(t *testing.T) {
 	p, err := profiles.LoadBytes([]byte(`
 name: test
+entry_comm: test-agent
 default_policy: allow
 `))
 	require.NoError(t, err)
@@ -300,13 +303,9 @@ denied_paths:
 }
 
 func TestEvaluate_EmptyWatchedComms_WatchesAll(t *testing.T) {
-	p, err := profiles.LoadBytes([]byte(`
-name: test
-default_policy: deny
-denied_paths:
-  - /etc/shadow
-`))
-	require.NoError(t, err)
+	// Struct-level: profiles.LoadBytes refuses empty entry_comm (host-wide
+	// enforcement); the detector's empty-list semantics are tested here.
+	p := &profiles.Profile{Name: "test", DefaultPolicy: "deny", DeniedPaths: []string{"/etc/shadow"}}
 	d := detector.New(p)
 
 	for _, comm := range []string{"systemd", "node", "sshd", "anything"} {
