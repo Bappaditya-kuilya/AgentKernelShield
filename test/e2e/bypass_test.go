@@ -8,7 +8,7 @@
 //
 //	sudo go test -tags integration -v -run TestBypass ./test/e2e/
 //
-// Requires the same setup as e2e_test.go: ollama profile, aks.bpf.o.
+// Requires the same setup as e2e_test.go: e2e profile, aks.bpf.o.
 // Reuses requireRoot, parseAuditLog, filterByAction, assertContainsPath.
 // Exec-path assertions use suffix matching (my own helper below) because
 // bpf_d_path returns the canonical path (/bin → /usr/bin on Ubuntu).

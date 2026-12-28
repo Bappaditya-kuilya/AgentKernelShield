@@ -9,7 +9,7 @@
 // Requires:
 //   - Linux kernel 5.7+ with CONFIG_BPF_LSM=y and lsm=bpf in boot params
 //   - Root privileges (eBPF program loading)
-//   - Ollama profile at ../../profiles/ollama.yaml
+//   - E2E profile at ./e2e-profile.yaml (ollama rules scoped to the test tree)
 //   - aks.bpf.o at ../../bpf/aks.bpf.o (built by `make bpf`)
 
 package e2e
@@ -37,7 +37,7 @@ import (
 )
 
 const (
-	profilePath = "../../profiles/ollama.yaml"
+	profilePath = "./e2e-profile.yaml"
 	bpfObjPath  = "../../bpf/aks.bpf.o"
 	targetBin   = "./target/target"
 )
