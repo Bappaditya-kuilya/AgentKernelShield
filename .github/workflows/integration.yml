@@ -13,7 +13,7 @@ permissions:
 jobs:
   bpf-build:
     name: Build eBPF Programs
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
@@ -31,12 +31,18 @@ jobs:
             -name bpftool -executable 2>/dev/null | head -1)
 
           if [ -z "$BPFTOOL_BIN" ]; then
+            sudo apt-get install -y bpftool 2>/dev/null || true
+            BPFTOOL_BIN=$(command -v bpftool || true)
+          fi
+
+          if [ -z "$BPFTOOL_BIN" ]; then
             echo "bpftool ELF not found — building from libbpf/bpftool v7.4.0..."
             sudo apt-get install -y git
             git clone --depth 1 --recurse-submodules --shallow-submodules \
               --branch v7.4.0 \
               https://github.com/libbpf/bpftool.git /tmp/bpftool-src
-            make -C /tmp/bpftool-src/src -j$(nproc)
+            # libbpf's Makefile passes a clang-only warning flag; gcc + Werror fails.
+            make -C /tmp/bpftool-src/src -j$(nproc) CC=clang
             sudo make -C /tmp/bpftool-src/src install
             BPFTOOL_BIN=$(which bpftool 2>/dev/null || echo /usr/local/sbin/bpftool)
           fi
@@ -70,7 +76,7 @@ jobs:
 
   e2e:
     name: e2e Jailbreak Escape Test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: bpf-build
     timeout-minutes: 15
     steps:
