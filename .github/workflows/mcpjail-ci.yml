@@ -16,5 +16,7 @@ jobs:
       # GitHub runners block unprivileged-userns loopback setup
       # (bwrap: Failed RTM_NEWADDR), which would silently skip the gate.
       # Run it as root (bwrap skips userns for root) and require it to run.
+      - name: Build attack binary
+        run: cargo test --test attack --no-run
       - name: Attack suite (release gate)
-        run: sudo MJAIL_ATTACK_REQUIRE=1 cargo test --test attack -- --nocapture
+        run: sudo MJAIL_ATTACK_REQUIRE=1 "$(ls -t target/debug/deps/attack-* | grep -v '\.d$' | head -n1)" --nocapture
