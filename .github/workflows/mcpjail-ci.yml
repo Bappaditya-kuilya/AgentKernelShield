@@ -1,0 +1,17 @@
+name: mcpjail
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install bubblewrap + strace
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap strace
+      - name: Unit tests
+        run: cargo test --bins
+      - name: Attack suite (release gate)
+        run: cargo test --test attack -- --nocapture

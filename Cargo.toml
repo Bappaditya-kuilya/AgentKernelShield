@@ -1,0 +1,19 @@
+[package]
+name = "mcpjail"
+version = "0.1.0"
+edition = "2021"
+description = "Rootless jail for stdio MCP servers: bwrap + Landlock + seccomp + domain proxy"
+
+[[bin]]
+name = "mcpjail"
+path = "src/main.rs"
+
+[dependencies]
+clap = "4"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+landlock = "0.4"
+libc = "0.2"
+
+[profile.release]
+strip = true
